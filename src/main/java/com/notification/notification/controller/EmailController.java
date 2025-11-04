@@ -1,6 +1,8 @@
 package com.notification.notification.controller;
 
 import java.util.*;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -16,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import com.notification.notification.entity.EmailDetails;
 import com.notification.notification.entity.SendEmailRequest;
 import com.notification.notification.service.EmailService;
+import com.notification.notification.service.EventPublisher;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,13 +28,16 @@ import org.slf4j.LoggerFactory;
 @RequestMapping("/api/emails")
 public class EmailController {
 
+    @Autowired
+    private EventPublisher eventPublisher;
+
     private final EmailService emailService;
     private static final Logger logger = LoggerFactory.getLogger(EmailController.class);
-    
+
     public EmailController(EmailService emailService) {
         this.emailService = emailService;
     }
-    
+
     @PostMapping
     public ResponseEntity<Map<String, String>> saveEmailDetails(@RequestBody EmailDetails emailDetails) {
         Map<String, String> response = new HashMap<>();
@@ -98,37 +105,23 @@ public class EmailController {
                 request.getTemplateName(), request.getTo(), request.getVariables());
 
         try {
+            // only validate template exists (optional step)
             EmailDetails template = emailService.getEmailByTemplateName(request.getTemplateName());
-
             if (template == null) {
-                logger.warn("Template not found: " + request.getTemplateName());
                 response.put("message", "Template not found: " + request.getTemplateName());
                 return ResponseEntity.status(HttpStatus.NOT_FOUND).body(response);
             }
 
-            logger.info("Template fetched successfully: {}", template.getTemplateName());
+            // PUSH IN QUEUE (not send email direct)
+            eventPublisher.publishEmailEvent(request);
 
-            if (template.getApplicationDetails() == null) {
-                response.put("message", "Application details not found for template");
-                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
-            }
-
-            emailService.sendEmailWithTemplate(
-                    template.getApplicationDetails(),
-                    request.getTo(),
-                    template.getTemplateName(),
-                    template.getEmailBody(),
-                    request.getVariables()
-            );
-
-            logger.info("Email sent successfully to {}", request.getTo());
-            response.put("message", "Email sent successfully");
+            response.put("message", "Email Event Published to Queue");
             return ResponseEntity.ok(response);
 
         } catch (Exception e) {
-            logger.error("Error sending email", e);
-            response.put("message", "Failed to send email: " + e.getMessage());
+            response.put("message", "Failed to publish event: " + e.getMessage());
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
         }
     }
+
 }
